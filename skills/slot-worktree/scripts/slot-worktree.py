@@ -500,7 +500,7 @@ def cmd_spin(
             if chosen is None:
                 raise SlotError(
                     f"no free slots (1..{SLOT_COUNT}) under {root / storage_key}; "
-                    "run status, then free a slot"
+                    "run prune, then free a slot if still full"
                 )
 
         destination = slot_path(root, storage_key, chosen)
@@ -613,6 +613,248 @@ def cmd_free(
     return 0
 
 
+def default_base_ref(repo: Path, remote: str) -> Optional[str]:
+    if remote in list_remotes(repo):
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "symbolic-ref",
+                "--short",
+                f"refs/remotes/{remote}/HEAD",
+            ],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+        for name in ("main", "master"):
+            if remote_ref_exists(repo, remote, name):
+                return f"{remote}/{name}"
+    for name in ("main", "master"):
+        if local_branch_exists(repo, name):
+            return name
+    return None
+
+
+def is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "merge-base",
+            "--is-ancestor",
+            ancestor,
+            descendant,
+        ],
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def merged_pull_request(repo: Path, branch: str, tip: str) -> Optional[int]:
+    """Return the merged PR whose head commit equals the local tip, if any."""
+    try:
+        value = run(
+            [
+                "gh",
+                "pr",
+                "list",
+                "--head",
+                branch,
+                "--state",
+                "merged",
+                "--json",
+                "number,headRefOid",
+                "--limit",
+                "20",
+            ],
+            cwd=repo,
+            capture=True,
+        )
+        pull_requests = json.loads(value or "[]")
+    except (SlotError, json.JSONDecodeError):
+        return None
+    for pull_request in pull_requests:
+        if pull_request.get("headRefOid") == tip:
+            return int(pull_request["number"])
+    return None
+
+
+def has_own_upstream(repo: Path, branch: str, base_ref: str) -> bool:
+    """A branch with its own upstream was pushed; a fresh branch off main was not."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "rev-parse",
+            "--abbrev-ref",
+            f"{branch}@{{upstream}}",
+        ],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    upstream = result.stdout.strip()
+    return result.returncode == 0 and bool(upstream) and upstream != base_ref
+
+
+def merged_evidence(
+    repo: Path, branch: str, tip: str, base_ref: Optional[str]
+) -> tuple[Optional[str], Optional[str]]:
+    """Return (evidence, skip_reason); exactly one is set."""
+    number = merged_pull_request(repo, branch, tip)
+    if number is not None:
+        return f"PR #{number} merged", None
+    if base_ref is None:
+        return None, "not merged (no default branch to compare)"
+    if not is_ancestor(repo, tip, base_ref):
+        return None, "not merged (or has commits after merge)"
+    if not has_own_upstream(repo, branch, base_ref):
+        return None, "no own upstream; cannot tell merged from never-started"
+    return f"merged into {base_ref}", None
+
+
+def worktree_residue(worktree: Path) -> Optional[str]:
+    """Why removing the worktree would lose data; ignored files are deleted too."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(worktree),
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignored=matching",
+        ],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        raise SlotError(
+            (result.stderr or result.stdout or f"status failed in {worktree}").strip()
+        )
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if any(not line.startswith("!!") for line in lines):
+        return "uncommitted changes"
+    if lines:
+        return "ignored files present; use free --slot N if they are disposable"
+    return None
+
+
+def cmd_prune(
+    repo: Path,
+    root: Path,
+    storage_key: str,
+    *,
+    remote: str,
+    dry_run: bool,
+) -> int:
+    if remote in list_remotes(repo):
+        try:
+            git(repo, "fetch", remote)
+        except SlotError as error:
+            print(f"slot-worktree: fetch failed: {error}", file=sys.stderr)
+    base_ref = default_base_ref(repo, remote)
+    cwd = Path.cwd().resolve()
+
+    # Network lookups run outside the lock so concurrent spins are not blocked.
+    judged: dict[int, tuple[str, str, Optional[str], Optional[str]]] = {}
+    initial_entries = parse_worktree_list(repo)
+    for slot in range(1, SLOT_COUNT + 1):
+        path = slot_path(root, storage_key, slot)
+        state, branch = slot_state(path, initial_entries)
+        if state != "in-use" or branch is None:
+            continue
+        try:
+            tip = git(repo, "rev-parse", f"refs/heads/{branch}", capture=True)
+            evidence, reason = merged_evidence(repo, branch, tip, base_ref)
+        except SlotError as error:
+            judged[slot] = (branch, "", None, f"cannot judge: {error}")
+            continue
+        judged[slot] = (branch, tip, evidence, reason)
+
+    freed: list[dict] = []
+    skipped: list[dict] = []
+    free_slots: list[int] = []
+
+    with repo_lock(root, storage_key):
+        entries = parse_worktree_list(repo)
+        for slot in range(1, SLOT_COUNT + 1):
+            path = slot_path(root, storage_key, slot)
+            state, branch = slot_state(path, entries)
+
+            if state == "missing":
+                free_slots.append(slot)
+                continue
+            if state == "orphan-dir":
+                skipped.append(
+                    {
+                        "slot": slot,
+                        "branch": None,
+                        "reason": "orphan-dir; use free --slot N --force",
+                    }
+                )
+                continue
+
+            item = {"slot": slot, "branch": branch}
+            if branch is None:
+                skipped.append({**item, "reason": "detached HEAD"})
+                continue
+            if cwd == path or path in cwd.parents:
+                skipped.append({**item, "reason": "current directory"})
+                continue
+            judged_branch, tip, evidence, reason = judged.get(
+                slot, ("", "", None, "changed during prune")
+            )
+            if judged_branch != branch:
+                evidence, reason = None, "changed during prune"
+            if evidence is None:
+                skipped.append({**item, "reason": reason})
+                continue
+            try:
+                current_tip = git(
+                    repo, "rev-parse", f"refs/heads/{branch}", capture=True
+                )
+                if current_tip != tip:
+                    skipped.append({**item, "reason": "changed during prune"})
+                    continue
+                residue = worktree_residue(path)
+                if residue is not None:
+                    skipped.append({**item, "reason": residue})
+                    continue
+                git(repo, "worktree", "remove", str(path), dry_run=dry_run)
+            except SlotError as error:
+                skipped.append({**item, "reason": f"remove failed: {error}"})
+                continue
+            freed.append({**item, "reason": evidence})
+            free_slots.append(slot)
+
+    print(
+        json.dumps(
+            {
+                "repo": str(repo),
+                "storage_key": storage_key,
+                "base": base_ref,
+                "dry_run": dry_run,
+                "freed": freed,
+                "skipped": skipped,
+                "free_slots": sorted(free_slots),
+            },
+            indent=2,
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -639,6 +881,14 @@ def build_parser() -> argparse.ArgumentParser:
     free.add_argument("--remote", default=DEFAULT_REMOTE)
     free.add_argument("--force", action="store_true")
     free.add_argument("--dry-run", action="store_true")
+
+    prune = sub.add_parser(
+        "prune", help="free merged, clean slots and report free slots"
+    )
+    prune.add_argument("--repo", default=".")
+    prune.add_argument("--worktree-root", default=str(DEFAULT_ROOT))
+    prune.add_argument("--remote", default=DEFAULT_REMOTE)
+    prune.add_argument("--dry-run", action="store_true")
 
     return parser
 
@@ -688,6 +938,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                 slot=args.slot,
                 branch=args.branch,
                 force=args.force,
+                dry_run=args.dry_run,
+            )
+
+        if args.command == "prune":
+            return cmd_prune(
+                repo,
+                root,
+                storage_key,
+                remote=args.remote,
                 dry_run=args.dry_run,
             )
 

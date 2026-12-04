@@ -4,7 +4,7 @@ description: >-
   Fixed-slot isolated Git worktrees under
   ${AGENT_WORKTREE_ROOT:-~/worktrees}/<key>/slot-<N>. Use when isolating
   parallel branch or PR head work without touching the control checkout.
-  Commands: spin, status, free.
+  Commands: spin, status, free, prune.
 ---
 
 # slot-worktree
@@ -28,6 +28,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 | `spin --pr <n>` | head 解決して同上（fork は失敗） |
 | `status` | `in-use` / `missing` / `orphan-dir` |
 | `free --slot N` / `free --branch NAME` | 解放。dirty は失敗。`--force` は明示時のみ |
+| `prune` | merge 済みかつ clean な slot を解放し、空き slot を報告 |
 
 共通: `--repo` / `--worktree-root` / `--remote` / `--dry-run`。
 
@@ -51,7 +52,21 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 ## 解放
 
-呼び出し元の責任。dirty / ignored 残りで失敗したら保持して報告。満杯時は `status`。`orphan-dir` は `free --force`。
+呼び出し元の責任。dirty / ignored 残りで失敗したら保持して報告。`orphan-dir` は `free --force`。
+
+### 満杯時（空きなしで `spin` が失敗したとき）
+
+1. `prune --dry-run` で解放対象を確認し、`prune` を実行する。
+2. JSON の `freed`（解放した slot と根拠）、`skipped`（残した slot と理由）、`free_slots`（空き）を報告する。
+3. `free_slots` があれば `spin` を再実行する。空かつ `skipped` が `orphan-dir` のみなら、中身が不要と確認できたときだけ `free --slot N --force`。
+
+`prune` が解放する条件（すべて満たすとき）:
+
+- ブランチ tip が merged PR の head と同一コミット（`gh`）、またはデフォルトブランチの祖先で、かつ自身の upstream を持つ（upstream なしは「作っただけで未着手」と区別できないため解放しない。squash merge は前者でのみ判定）
+- 未コミット変更・untracked・ignored ファイル（`.env` 等）がない。`git worktree remove` は ignored を黙って消すため、残すべきでなければ `free --slot N` を手動で使う
+- detached でない、実行時の cwd が slot 配下でない
+
+`orphan-dir` は削除しない。`--remote` があれば先に fetch する。`gh` 照会は lock 外で行い、lock 内で tip の変化を再確認する。
 
 指定 remote があるときだけ fetch する（既存ローカル tip は書き換えない）。remote 未設定時はローカルブランチのみ。
 
