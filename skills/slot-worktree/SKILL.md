@@ -49,7 +49,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 4. `free` は `slot` が数のときだけ
 
 移動失敗時:
-- Smart Mode でブロックされたら、同一の `move_agent_to_root` を承認再試行（`requestSmartModeApproval: true`）する
+- Smart Mode でブロックされたら、同一の `move_agent_to_root` を承認カード付きで再試行する
 - リモート未 push 起因（`Remote branch not found` 等）なら、必要なら手動 `push -u` 後に `move_agent_to_root` を再試行する
 - `move_agent_to_cloned_root` は slot に使わない（同ブランチの clone 専用で、別ブランチの slot ではブランチ不整合を起こす）
 - 移動不能なら編集しない
