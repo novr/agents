@@ -24,7 +24,8 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 | サブコマンド | 用途 |
 |-------------|------|
-| `spin --branch <name>` | 既存 checkout 再利用、または割り当て（未作成の slot → 解放が最も古い slot の順）。`--clean` で再利用時に ignored ファイルを削除（`git clean -fdX`） |
+| `spin --branch <name>` | 既存 checkout 再利用、または割り当て（未作成の slot → 解放が最も古い slot の順） |
+| `spin … --clean` | 解放済み slot を再利用するとき、残った ignored ファイルを削除。既存 checkout の再利用では削除しない（実施の有無は JSON の `cleaned`） |
 | `spin --pr <n>` | head 解決して同上（fork は失敗） |
 | `status` | `in-use` / `freed` / `missing` / `orphan-dir`。割り当て可能なら `available: true` |
 | `free --slot N` / `free --branch NAME` | detach して解放。ディレクトリは残す。dirty は失敗 |
@@ -60,7 +61,11 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 呼び出し元の責任。dirty、またはどの ref にも属さない detached commit で失敗したら保持して報告。`orphan-dir` は `free --force`。
 
-`free` はディレクトリを残すので、チャットのルートでも続行できる。ignored ファイル（`.env`、依存物、ビルド生成物）も残り、再利用後の検証に影響しうる。解放後に dirty になった slot や HEAD が動いた slot は再利用しない。
+`free` はディレクトリを残すので、チャットのルートでも続行できる。ignored ファイル（`.env`、依存物、ビルド生成物）も残り、再利用後の検証に影響しうる。不要と分かっているときだけ `spin --clean` で消す（`.env` も消える）。
+
+再利用しない slot: 解放後に dirty になった、HEAD が動いた、残ったファイルが切り替え先で上書きされる、または `.gitignore` の違いで未追跡として現れる（後の 2 つは `--clean` なら再利用できる）。
+
+同じブランチの slot を複数チャットで共有しているとき、`free` は他方も detached にする。
 
 `--remove` はディスクを空けるときだけ使う。
 

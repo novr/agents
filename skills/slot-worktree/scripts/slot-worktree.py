@@ -245,6 +245,7 @@ def spin_payload(
     dry_run: bool,
     kind: str,
     recycled: bool = False,
+    cleaned: bool = False,
 ) -> dict:
     return {
         "repo": str(repo),
@@ -255,6 +256,7 @@ def spin_payload(
         "kind": kind,
         "reused": reused,
         "recycled": recycled,
+        "cleaned": cleaned,
         "dry_run": dry_run,
     }
 
@@ -365,10 +367,24 @@ def detach_slot(worktree: Path, *, dry_run: bool) -> None:
 def recycle_slot(
     worktree: Path, branch: str, *, clean: bool, dry_run: bool
 ) -> None:
-    if clean:
-        git(worktree, "clean", "-fdX", dry_run=dry_run)
-    # Ignored files survive a free, so never let a checkout overwrite them.
-    git(worktree, "switch", "--no-overwrite-ignore", branch, dry_run=dry_run)
+    """Check out branch in a freed slot the caller has verified is not dirty."""
+    previous = git(worktree, "rev-parse", "HEAD", capture=True)
+    overwrite = "--overwrite-ignore" if clean else "--no-overwrite-ignore"
+    git(worktree, "switch", overwrite, branch, dry_run=dry_run)
+    try:
+        if clean:
+            # Clean only after the switch succeeds. The slot had no untracked files,
+            # so -x covers files the new branch no longer ignores; -ff covers nested
+            # repositories such as dependency checkouts.
+            git(worktree, "clean", "-ffdx", dry_run=dry_run)
+        if not dry_run and is_dirty(worktree):
+            raise SlotError(
+                f"leftover files would show up as changes on {branch!r}; "
+                "use --clean if they are disposable"
+            )
+    except SlotError:
+        git(worktree, "switch", "--detach", previous, dry_run=dry_run)
+        raise
     if not dry_run:
         marker_path(worktree).unlink(missing_ok=True)
 
@@ -609,6 +625,7 @@ def cmd_spin(
                 dry_run=dry_run,
                 kind="slot",
                 recycled=recycled,
+                cleaned=recycled and clean,
             ),
             indent=2,
         )
@@ -955,7 +972,7 @@ def build_parser() -> argparse.ArgumentParser:
     spin.add_argument(
         "--clean",
         action="store_true",
-        help="remove ignored files (git clean -fdX) when recycling a freed slot",
+        help="delete leftover ignored files when recycling a freed slot",
     )
     spin.add_argument("--repo", default=".")
     spin.add_argument("--worktree-root", default=str(DEFAULT_ROOT))
