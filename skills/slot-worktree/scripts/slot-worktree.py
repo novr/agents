@@ -25,6 +25,7 @@ DEFAULT_ROOT = Path(
     os.environ.get("AGENT_WORKTREE_ROOT", str(Path.home() / "worktrees"))
 ).expanduser()
 DEFAULT_REMOTE = "origin"
+FREED_MARKER = "slot-worktree-freed.json"
 
 
 class SlotError(RuntimeError):
@@ -243,6 +244,7 @@ def spin_payload(
     reused: bool,
     dry_run: bool,
     kind: str,
+    recycled: bool = False,
 ) -> dict:
     return {
         "repo": str(repo),
@@ -252,6 +254,7 @@ def spin_payload(
         "slot": slot,
         "kind": kind,
         "reused": reused,
+        "recycled": recycled,
         "dry_run": dry_run,
     }
 
@@ -322,10 +325,61 @@ def slot_state(
 ) -> tuple[str, Optional[str]]:
     entry = entry_by_path(entries, path)
     if entry is not None:
+        if entry.branch is None and freed_at(path) is not None:
+            return "freed", None
         return "in-use", entry.branch
     if path.exists():
         return "orphan-dir", None
     return "missing", None
+
+
+def marker_path(worktree: Path) -> Path:
+    git_dir = git(worktree, "rev-parse", "--absolute-git-dir", capture=True)
+    return Path(git_dir) / FREED_MARKER
+
+
+def freed_at(worktree: Path) -> Optional[float]:
+    """Time the slot was freed; None if detached by hand or HEAD moved since."""
+    if not worktree.exists():
+        return None
+    try:
+        marker = json.loads(marker_path(worktree).read_text(encoding="utf-8"))
+        if marker["head"] != git(worktree, "rev-parse", "HEAD", capture=True):
+            return None
+        return float(marker["freed_at"])
+    except (OSError, ValueError, KeyError, TypeError, SlotError):
+        return None
+
+
+def detach_slot(worktree: Path, *, dry_run: bool) -> None:
+    """Release the branch but keep the directory, which may be a chat's root."""
+    git(worktree, "switch", "--detach", dry_run=dry_run)
+    if dry_run:
+        return
+    head = git(worktree, "rev-parse", "HEAD", capture=True)
+    marker_path(worktree).write_text(
+        json.dumps({"head": head, "freed_at": time.time()}), encoding="utf-8"
+    )
+
+
+def recycle_slot(worktree: Path, branch: str, *, dry_run: bool) -> None:
+    # Ignored files survive a free, so never let a checkout overwrite them.
+    git(worktree, "switch", "--no-overwrite-ignore", branch, dry_run=dry_run)
+    if not dry_run:
+        marker_path(worktree).unlink(missing_ok=True)
+
+
+def head_is_reachable(worktree: Path) -> bool:
+    return bool(
+        git(
+            worktree,
+            "for-each-ref",
+            "--count=1",
+            "--contains=HEAD",
+            "--format=%(refname)",
+            capture=True,
+        )
+    )
 
 
 def find_branch_checkout(
@@ -409,6 +463,8 @@ def cmd_status(repo: Path, root: Path, storage_key: str) -> int:
                 "path": str(path),
                 "state": state,
                 "branch": branch,
+                "available": state == "missing"
+                or (state == "freed" and not is_dirty(path)),
             }
         )
     print(
@@ -480,22 +536,50 @@ def cmd_spin(
             return 0
 
         chosen: Optional[int] = None
+        recycled = False
         if slot is not None:
             if slot < 1 or slot > SLOT_COUNT:
                 raise SlotError(f"--slot must be 1..{SLOT_COUNT}")
             path = slot_path(root, storage_key, slot)
             state, _ = slot_state(path, entries)
-            if state != "missing":
+            if state not in {"missing", "freed"}:
                 raise SlotError(
                     f"slot-{slot} is not free (state={state}, path={path})"
                 )
+            if state == "freed":
+                if is_dirty(path):
+                    raise SlotError(
+                        f"slot-{slot} was freed but has uncommitted changes at {path}"
+                    )
+                recycle_slot(path, branch, dry_run=dry_run)
+                recycled = True
             chosen = slot
         else:
+            freed: list[tuple[float, int]] = []
             for candidate in range(1, SLOT_COUNT + 1):
                 path = slot_path(root, storage_key, candidate)
                 state, _ = slot_state(path, entries)
                 if state == "missing":
                     chosen = candidate
+                    break
+                if state == "freed":
+                    freed.append((freed_at(path) or 0.0, candidate))
+            if chosen is None:
+                # Oldest first: a recently freed slot may still be a live chat's root.
+                for _, candidate in sorted(freed):
+                    path = slot_path(root, storage_key, candidate)
+                    try:
+                        if is_dirty(path):
+                            raise SlotError("uncommitted changes")
+                        recycle_slot(path, branch, dry_run=dry_run)
+                    except SlotError as error:
+                        print(
+                            f"slot-worktree: cannot recycle slot-{candidate}: {error}",
+                            file=sys.stderr,
+                        )
+                        continue
+                    chosen = candidate
+                    recycled = True
                     break
             if chosen is None:
                 raise SlotError(
@@ -504,8 +588,9 @@ def cmd_spin(
                 )
 
         destination = slot_path(root, storage_key, chosen)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        git(repo, "worktree", "add", str(destination), branch, dry_run=dry_run)
+        if not recycled:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            git(repo, "worktree", "add", str(destination), branch, dry_run=dry_run)
 
     print(
         json.dumps(
@@ -518,6 +603,7 @@ def cmd_spin(
                 reused=False,
                 dry_run=dry_run,
                 kind="slot",
+                recycled=recycled,
             ),
             indent=2,
         )
@@ -532,6 +618,7 @@ def cmd_free(
     *,
     slot: Optional[int],
     branch: Optional[str],
+    remove: bool,
     force: bool,
     dry_run: bool,
 ) -> int:
@@ -565,6 +652,11 @@ def cmd_free(
 
         if state == "missing":
             raise SlotError(f"slot-{target_slot} is already free ({target_path})")
+        if state == "freed" and not remove:
+            raise SlotError(
+                f"slot-{target_slot} is already free ({target_path}); "
+                "use --remove to delete the directory"
+            )
 
         if state == "orphan-dir":
             if not force:
@@ -577,23 +669,32 @@ def cmd_free(
             else:
                 shutil.rmtree(target_path)
         else:
+            if force and not remove:
+                raise SlotError(
+                    "--force discards work, so it needs --remove for a worktree slot"
+                )
             if not force and is_dirty(target_path):
                 raise SlotError(
                     f"slot-{target_slot} has uncommitted changes at {target_path}; "
-                    "commit/stash, or re-run with --force"
+                    "commit/stash, or discard them with --remove --force"
                 )
-            remove = ["worktree", "remove", str(target_path)]
-            if force:
-                remove.append("--force")
-            try:
-                git(repo, *remove, dry_run=dry_run)
-            except SlotError as error:
-                if force:
-                    raise
+            if (
+                not force
+                and current_branch is None
+                and not head_is_reachable(target_path)
+            ):
                 raise SlotError(
-                    f"{error}; if the directory still has ignored files, re-run "
-                    "with --force"
-                ) from error
+                    f"slot-{target_slot} has detached commits on no branch at "
+                    f"{target_path}; create a branch, or discard them with "
+                    "--remove --force"
+                )
+            if remove:
+                command = ["worktree", "remove", str(target_path)]
+                if force:
+                    command.append("--force")
+                git(repo, *command, dry_run=dry_run)
+            else:
+                detach_slot(target_path, dry_run=dry_run)
 
     print(
         json.dumps(
@@ -604,6 +705,7 @@ def cmd_free(
                 "branch": current_branch if state == "in-use" else branch,
                 "slot": target_slot,
                 "freed": True,
+                "removed": remove or state == "orphan-dir",
                 "force": force,
                 "dry_run": dry_run,
             },
@@ -721,35 +823,6 @@ def merged_evidence(
     return f"merged into {base_ref}", None
 
 
-def worktree_residue(worktree: Path) -> Optional[str]:
-    """Why removing the worktree would lose data; ignored files are deleted too."""
-    result = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(worktree),
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--ignored=matching",
-        ],
-        check=False,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if result.returncode != 0:
-        raise SlotError(
-            (result.stderr or result.stdout or f"status failed in {worktree}").strip()
-        )
-    lines = [line for line in result.stdout.splitlines() if line.strip()]
-    if any(not line.startswith("!!") for line in lines):
-        return "uncommitted changes"
-    if lines:
-        return "ignored files present; use free --slot N if they are disposable"
-    return None
-
-
 def cmd_prune(
     repo: Path,
     root: Path,
@@ -795,6 +868,18 @@ def cmd_prune(
             if state == "missing":
                 free_slots.append(slot)
                 continue
+            if state == "freed":
+                if is_dirty(path):
+                    skipped.append(
+                        {
+                            "slot": slot,
+                            "branch": None,
+                            "reason": "freed, but has uncommitted changes",
+                        }
+                    )
+                else:
+                    free_slots.append(slot)
+                continue
             if state == "orphan-dir":
                 skipped.append(
                     {
@@ -827,13 +912,12 @@ def cmd_prune(
                 if current_tip != tip:
                     skipped.append({**item, "reason": "changed during prune"})
                     continue
-                residue = worktree_residue(path)
-                if residue is not None:
-                    skipped.append({**item, "reason": residue})
+                if is_dirty(path):
+                    skipped.append({**item, "reason": "uncommitted changes"})
                     continue
-                git(repo, "worktree", "remove", str(path), dry_run=dry_run)
+                detach_slot(path, dry_run=dry_run)
             except SlotError as error:
-                skipped.append({**item, "reason": f"remove failed: {error}"})
+                skipped.append({**item, "reason": f"free failed: {error}"})
                 continue
             freed.append({**item, "reason": evidence})
             free_slots.append(slot)
@@ -873,7 +957,12 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("--worktree-root", default=str(DEFAULT_ROOT))
     status.add_argument("--remote", default=DEFAULT_REMOTE)
 
-    free = sub.add_parser("free", help="release a slot worktree")
+    free = sub.add_parser(
+        "free", help="detach a slot for reuse, keeping its directory"
+    )
+    free.add_argument(
+        "--remove", action="store_true", help="delete the slot directory instead"
+    )
     free.add_argument("--slot", type=int)
     free.add_argument("--branch")
     free.add_argument("--repo", default=".")
@@ -937,6 +1026,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 storage_key,
                 slot=args.slot,
                 branch=args.branch,
+                remove=args.remove,
                 force=args.force,
                 dry_run=args.dry_run,
             )

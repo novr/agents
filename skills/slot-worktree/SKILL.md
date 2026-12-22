@@ -24,11 +24,12 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 | サブコマンド | 用途 |
 |-------------|------|
-| `spin --branch <name>` | 作成、または既存 checkout 再利用 |
+| `spin --branch <name>` | 既存 checkout 再利用、または割り当て（未作成の slot → 解放が最も古い slot の順） |
 | `spin --pr <n>` | head 解決して同上（fork は失敗） |
-| `status` | `in-use` / `missing` / `orphan-dir` |
-| `free --slot N` / `free --branch NAME` | 解放。dirty は失敗。`--force` は明示時のみ |
-| `prune` | merge 済みかつ clean な slot を解放し、空き slot を報告 |
+| `status` | `in-use` / `freed` / `missing` / `orphan-dir`。割り当て可能なら `available: true` |
+| `free --slot N` / `free --branch NAME` | detach して解放。ディレクトリは残す。dirty は失敗 |
+| `free … --remove` | ディレクトリごと削除。`--force` は明示時のみ |
+| `prune` | merge 済みかつ clean な slot を detach して解放し、空き slot を報告 |
 
 共通: `--repo` / `--worktree-root` / `--remote` / `--dry-run`。
 
@@ -47,6 +48,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 2. `worktree` で `move_agent_to_root` を単独呼び出しする（他ツールと並列実行しない）
 3. ルート移動せず絶対パス編集しない
 4. `free` は `slot` が数のときだけ
+5. `free` 後に同じチャットで作業を続けるときは、先に `spin --branch` し直し、返った `worktree` へ移動する（元の slot は別ブランチに再利用されている可能性がある）
 
 移動失敗時:
 - Smart Mode でブロックされたら、同一の `move_agent_to_root` を承認カード付きで再試行する
@@ -56,12 +58,15 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 ## 解放
 
-呼び出し元の責任。dirty で失敗したら保持して報告。ignored ファイル（`.env` 等）は `--force` なしでも黙って消えるため、先に `git status --ignored` で確認する。`orphan-dir` は `free --force`。
+呼び出し元の責任。dirty、またはどの ref にも属さない detached commit で失敗したら保持して報告。`orphan-dir` は `free --force`。
 
-チャットのルートになっている slot を消すと、そのチャットは ENOENT で続行できない。
+`free` はディレクトリを残すので、チャットのルートでも続行できる。ignored ファイル（`.env`、依存物、ビルド生成物）も残り、再利用後の検証に影響しうる。解放後に dirty になった slot や HEAD が動いた slot は再利用しない。
 
-- 自チャットのルートなら、先に `move_agent_to_root` で JSON の `repo` へ戻す。移動できなければ `free` しない
-- 他チャットのルートかどうかは `free` も `prune` も検知しない。消えた場合は `spin --branch <name> --slot N` で同じ path に復元できる（その slot が空いているとき）
+`--remove` はディスクを空けるときだけ使う。
+
+- チャットのルートを消すと、そのチャットは ENOENT で続行できない。自チャットのルートなら、先に `move_agent_to_root` で JSON の `repo` へ戻す。移動できなければ削除しない
+- 他チャットのルートかどうかは検知しない。消えた場合は `spin --branch <name> --slot N` で同じ path に復元できる（その slot が空いているとき）
+- ignored ファイルは `--force` なしでも黙って消えるため、先に `git status --ignored` で確認する
 
 ### 満杯時（空きなしで `spin` が失敗したとき）
 
@@ -73,7 +78,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 `prune` が解放する条件（すべて満たすとき）:
 
 - ブランチ tip が merged PR の head と同一コミット（`gh`）、またはデフォルトブランチの祖先で、かつ自身の upstream を持つ（upstream なしは「作っただけで未着手」と区別できないため解放しない。squash merge は前者でのみ判定）
-- 未コミット変更・untracked・ignored ファイル（`.env` 等）がない。`git worktree remove` は ignored を黙って消すため、残すべきでなければ `free --slot N` を手動で使う
+- 未コミット変更・untracked がない（ignored は残るため条件にしない）
 - detached でない、実行時の cwd が slot 配下でない
 
 `orphan-dir` は削除しない。`--remote` があれば先に fetch する。`gh` 照会は lock 外で行い、lock 内で tip の変化を再確認する。
