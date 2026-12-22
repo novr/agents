@@ -36,7 +36,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 | `kind` | `slot` | |
 |--------|--------|--|
-| `slot` | 1..6 | Approve 相当で `free` 可 |
+| `slot` | 1..6 | `free` 可（手動または満杯時 `prune`） |
 | `control` / `other` | `null` | 既存 path で続行。**`free` しない** |
 
 解放判定は `slot != null` のみ。
@@ -56,13 +56,19 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 ## 解放
 
-呼び出し元の責任。dirty / ignored 残りで失敗したら保持して報告。`orphan-dir` は `free --force`。
+呼び出し元の責任。dirty で失敗したら保持して報告。ignored ファイル（`.env` 等）は `--force` なしでも黙って消えるため、先に `git status --ignored` で確認する。`orphan-dir` は `free --force`。
+
+チャットのルートになっている slot を消すと、そのチャットは ENOENT で続行できない。
+
+- 自チャットのルートなら、先に `move_agent_to_root` で JSON の `repo` へ戻す。移動できなければ `free` しない
+- 他チャットのルートかどうかは `free` も `prune` も検知しない。消えた場合は `spin --branch <name> --slot N` で同じ path に復元できる（その slot が空いているとき）
 
 ### 満杯時（空きなしで `spin` が失敗したとき）
 
 1. `prune --dry-run` で解放対象を確認し、`prune` を実行する。
 2. JSON の `freed`（解放した slot と根拠）、`skipped`（残した slot と理由）、`free_slots`（空き）を報告する。
 3. `free_slots` があれば `spin` を再実行する。空かつ `skipped` が `orphan-dir` のみなら、中身が不要と確認できたときだけ `free --slot N --force`。
+4. それでも空きがなければ（未 merge の PR、レビュー後に head が進んだ PR などは `prune` 対象外）、`skipped` を示してどの slot を `free` するかユーザーに確認する。独断で解放しない。
 
 `prune` が解放する条件（すべて満たすとき）:
 
