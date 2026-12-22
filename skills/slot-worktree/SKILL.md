@@ -24,7 +24,7 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 | サブコマンド | 用途 |
 |-------------|------|
-| `spin --branch <name>` | 既存 checkout 再利用、または割り当て（未作成の slot → 解放が最も古い slot の順） |
+| `spin --branch <name>` | 既存 checkout 再利用、または割り当て（未作成の slot → 解放が最も古い slot の順）。`--clean` で再利用時に ignored ファイルを削除（`git clean -fdX`） |
 | `spin --pr <n>` | head 解決して同上（fork は失敗） |
 | `status` | `in-use` / `freed` / `missing` / `orphan-dir`。割り当て可能なら `available: true` |
 | `free --slot N` / `free --branch NAME` | detach して解放。ディレクトリは残す。dirty は失敗 |

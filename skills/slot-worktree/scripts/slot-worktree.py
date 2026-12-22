@@ -362,7 +362,11 @@ def detach_slot(worktree: Path, *, dry_run: bool) -> None:
     )
 
 
-def recycle_slot(worktree: Path, branch: str, *, dry_run: bool) -> None:
+def recycle_slot(
+    worktree: Path, branch: str, *, clean: bool, dry_run: bool
+) -> None:
+    if clean:
+        git(worktree, "clean", "-fdX", dry_run=dry_run)
     # Ignored files survive a free, so never let a checkout overwrite them.
     git(worktree, "switch", "--no-overwrite-ignore", branch, dry_run=dry_run)
     if not dry_run:
@@ -489,6 +493,7 @@ def cmd_spin(
     branch: str,
     slot: Optional[int],
     remote: str,
+    clean: bool,
     dry_run: bool,
 ) -> int:
     # Fetch outside the lock so concurrent spins are not blocked on the network.
@@ -551,7 +556,7 @@ def cmd_spin(
                     raise SlotError(
                         f"slot-{slot} was freed but has uncommitted changes at {path}"
                     )
-                recycle_slot(path, branch, dry_run=dry_run)
+                recycle_slot(path, branch, clean=clean, dry_run=dry_run)
                 recycled = True
             chosen = slot
         else:
@@ -571,7 +576,7 @@ def cmd_spin(
                     try:
                         if is_dirty(path):
                             raise SlotError("uncommitted changes")
-                        recycle_slot(path, branch, dry_run=dry_run)
+                        recycle_slot(path, branch, clean=clean, dry_run=dry_run)
                     except SlotError as error:
                         print(
                             f"slot-worktree: cannot recycle slot-{candidate}: {error}",
@@ -947,6 +952,11 @@ def build_parser() -> argparse.ArgumentParser:
     spin.add_argument("--branch")
     spin.add_argument("--pr", type=int)
     spin.add_argument("--slot", type=int)
+    spin.add_argument(
+        "--clean",
+        action="store_true",
+        help="remove ignored files (git clean -fdX) when recycling a freed slot",
+    )
     spin.add_argument("--repo", default=".")
     spin.add_argument("--worktree-root", default=str(DEFAULT_ROOT))
     spin.add_argument("--remote", default=DEFAULT_REMOTE)
@@ -1014,6 +1024,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 branch=branch,
                 slot=args.slot,
                 remote=args.remote,
+                clean=args.clean,
                 dry_run=args.dry_run,
             )
 
