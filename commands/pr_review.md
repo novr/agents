@@ -25,7 +25,7 @@ PR 番号 / URL、または head ブランチ名。リポジトリは cwd remote
 6. **外部資料** — Figma / Confluence / Jira 等。未取得は report に記載。
 7. **検証** — 既存 CI（`gh pr checks`）を先に確認し、成功済みの検証は再実行しない。実行できる手段（テスト・ビルド・型チェック・lint・配布物の生成／展開。README / CI 設定から推定）が差分に関係するときだけ、変更範囲に絞って実行。fork 由来、または PR が実行設定（scripts / Makefile / CI / ビルド設定）を変えているときは実行前にユーザー確認。worktree を成果物で汚さない（残ったら report に記載）。失敗は環境起因を除き、PR 起因が疑わしければ base でも再現を確認。ただし head の worktree で checkout を切り替えず、`slot-worktree` の別 slot（`spin --branch <base>`）か base の CI 結果で行う。実行したコマンドと結果を根拠にする。手段なし・未実行は理由を report に記載。
 8. **レビュー → チャット出力 → 保存** — 下記方針・形式。`pr-review-memory` store。失敗でも出力必須。GitHub へは出さない。
-9. **スロット解放** — Approve 相当（チャット上の判定）かつ JSON の `slot` が数のときだけ `free --slot N`。`--remove` は付けない（チャットのルートが消え、続行不能になる）。Request changes / 保留は free しない。手順 7 で base 用に割り当てた slot（`slot` が数かつ `reused: false`）は判定によらず検証後に `free`。失敗したら保持して report に書く。free 後に同じ PR の作業を続けるときは手順 2 からやり直す。
+9. **スロット解放** — 対象は、このレビューの `spin` が割り当てた slot（`slot` が数かつ `reused: false`）だけ。head 用は Approve 相当（チャット上の判定）のとき、手順 7 の base 用は判定によらず検証後に `free --slot N`。`reused: true` は他チャットが作業中の可能性があるため free しない（merge 後の `prune` に委ねる）。Request changes / 保留の head も free しない。`--remove` は付けない（チャットのルートが消え、続行不能になる）。失敗したら保持して report に書く。free 後に同じ PR の作業を続けるときは手順 2 からやり直す。
 
 ## 失敗時
 

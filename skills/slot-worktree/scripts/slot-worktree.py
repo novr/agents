@@ -674,6 +674,12 @@ def cmd_free(
 
         if state == "missing":
             raise SlotError(f"slot-{target_slot} is already free ({target_path})")
+        if state == "freed" and not force and is_dirty(target_path):
+            raise SlotError(
+                f"slot-{target_slot} was edited after being freed ({target_path}); "
+                "keep the changes with git switch <branch> (or git switch -c <new>) "
+                "and commit, or discard them with --remove --force"
+            )
         if state == "freed" and not remove:
             raise SlotError(
                 f"slot-{target_slot} is already free ({target_path}); "

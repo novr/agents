@@ -65,6 +65,8 @@ python3 <slot-worktree-skill-dir>/scripts/slot-worktree.py <subcommand> ...
 
 再利用しない slot: 解放後に dirty になった、HEAD が動いた、残ったファイルが切り替え先で上書きされる、または `.gitignore` の違いで未追跡として現れる（後の 2 つは `--clean` なら再利用できる）。
 
+解放後に編集してしまった slot は、変更を残すなら slot 内で `git switch <元のブランチ>`（別の場所で checkout 済み、または切り替えを拒否されたら `git switch -c <新ブランチ>`）してコミットし、改めて `free` する。detached のままコミット済みなら `git switch -c <新ブランチ>` で保護する。破棄はユーザーの明示時だけ `free --slot N --remove --force`。
+
 同じブランチの slot を複数チャットで共有しているとき、`free` は他方も detached にする。
 
 `--remove` はディスクを空けるときだけ使う。
