@@ -62,8 +62,7 @@ link_one() {
 
 prune_stale() {
   local dest_dir="$1"
-  local root_prefix="$2"
-  shift 2
+  shift
   local path resolved name
 
   [ -d "$dest_dir" ] || return 0
@@ -73,12 +72,12 @@ prune_stale() {
     resolved="$(resolve "$path")"
     if [ -z "$resolved" ]; then
       case "$(readlink "$path" || true)" in
-        "$root_prefix"|"$root_prefix"/*|"$REPO"|"$REPO"/*) ;;
+        "$REPO"/*) ;;
         *) continue ;;
       esac
     else
       case "$resolved" in
-        "$root_prefix"|"$root_prefix"/*) ;;
+        "$REPO"/*) ;;
         *) continue ;;
       esac
     fi
@@ -109,7 +108,7 @@ for name in "${commands[@]+"${commands[@]}"}"; do
   link_one "$REPO/commands/$name" "$AGENTS_COMMANDS/$name" || status=1
 done
 
-prune_stale "$AGENTS_COMMANDS" "$REPO" "${commands[@]+"${commands[@]}"}"
+prune_stale "$AGENTS_COMMANDS" "${commands[@]+"${commands[@]}"}"
 
 if [ "$status" -ne 0 ]; then
   echo "done with errors" >&2
