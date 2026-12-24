@@ -4,6 +4,7 @@ description: >-
   Repository- or domain-specific review axes for Project-specific Notes. Use
   when a PR has architecture rules, operational constraints, or domain
   requirements beyond generic review axes. Output format is unchanged.
+license: MIT
 ---
 
 # pr-review-project

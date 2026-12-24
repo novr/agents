@@ -5,6 +5,7 @@ description: >-
   ${AGENT_WORKTREE_ROOT:-~/worktrees}/<key>/slot-<N>. Use when isolating
   parallel branch or PR head work without touching the control checkout.
   Commands: spin, status, free, prune.
+license: MIT
 ---
 
 # slot-worktree

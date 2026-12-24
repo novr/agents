@@ -4,6 +4,7 @@ description: >-
   Recap past agent sessions and save a structured work-journal block.
   Use for weekend/Monday catch-up, 「何やってたっけ」, ジャーナル, session start
   recap, or session-end save when the user or a scheduled prompt asks.
+license: MIT
 disable-model-invocation: true
 ---
 

@@ -3,6 +3,7 @@ name: pr-review-fetch
 description: >-
   Fetch-only GitHub PR/Issue data (view, diff, list, comment APIs). Apply the
   official `gh` skill first for CLI patterns.
+license: MIT
 ---
 
 # pr-review-fetch
