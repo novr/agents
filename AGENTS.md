@@ -4,7 +4,8 @@
 
 - Agent Skills（`skills/`）と slash commands（`commands/`）の正本を管理する。
 - Cursor project rules（`.cursor/rules/`）の正本を管理する。
-- `./sync.sh` で skills と commands を所定の実行環境へ symlink する。
+- skills は GitHub Release で配布し、`gh skill` で導入・更新する。
+- `./sync.sh` で commands を所定の実行環境へ symlink する。
 
 ## 境界
 

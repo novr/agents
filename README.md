@@ -4,21 +4,36 @@
 
 ## インストール
 
-### `gh skill`（skills のみ）
+### skills
+
+[`gh skill`](https://cli.github.com/manual/gh_skill) でリリース版をコピーする。
 
 ```bash
-gh skill install novr/agents --all
-# 単体: gh skill install novr/agents slot-worktree
-# user scope: gh skill install novr/agents --all --agent cursor --scope user
+# ~/.agents/skills
+gh skill install novr/agents --all --agent universal --scope user
+# ~/.claude/skills
+gh skill install novr/agents --all --agent claude-code --scope user
 ```
 
-### `./sync.sh`（skills / commands）
+単体なら `--all` の代わりに skill 名を渡す。
+
+以前の `sync.sh` が作った skill の symlink が残っている場合は、先に外す。
+
+更新は、変更をマージして `gh skill publish --tag vX.Y.Z` でリリースしたあとに行う。
+
+```bash
+gh skill update --all
+```
+
+### commands
+
+`~/.agents/commands` へ symlink する。
 
 ```bash
 ./sync.sh
 ```
 
-`sync.sh` は skills / commands のみ。`.cursor/rules/` は Cursor がワークスペースから読む。
+`.cursor/rules/` は Cursor がワークスペースから読む。
 
 ## License
 

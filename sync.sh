@@ -2,29 +2,10 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd -P)"
-AGENTS_SKILLS="${HOME}/.agents/skills"
 AGENTS_COMMANDS="${HOME}/.agents/commands"
-CLAUDE_SKILLS="${HOME}/.claude/skills"
 
 resolve() {
   realpath "$1" 2>/dev/null || true
-}
-
-owned_skills() {
-  if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git -C "$REPO" ls-files -z -- 'skills/*/SKILL.md' |
-      while IFS= read -r -d '' f; do
-        [ -f "$REPO/$f" ] || continue
-        basename "$(dirname "$f")"
-      done
-    return
-  fi
-  local s
-  for s in "$REPO"/skills/*/; do
-    [ -d "$s" ] || continue
-    [ -f "${s}SKILL.md" ] || continue
-    basename "$s"
-  done
 }
 
 owned_commands() {
@@ -114,14 +95,9 @@ if [ $# -ne 0 ]; then
   exit 1
 fi
 
-mkdir -p "$AGENTS_SKILLS" "$AGENTS_COMMANDS" "$CLAUDE_SKILLS"
+mkdir -p "$AGENTS_COMMANDS"
 
-skills=()
 commands=()
-while IFS= read -r name; do
-  [ -n "$name" ] || continue
-  skills+=("$name")
-done < <(owned_skills)
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   commands+=("$name")
@@ -129,20 +105,11 @@ done < <(owned_commands)
 
 status=0
 
-for name in "${skills[@]+"${skills[@]}"}"; do
-  link_one "$REPO/skills/$name" "$AGENTS_SKILLS/$name" || status=1
-done
 for name in "${commands[@]+"${commands[@]}"}"; do
   link_one "$REPO/commands/$name" "$AGENTS_COMMANDS/$name" || status=1
 done
 
-for name in "${skills[@]+"${skills[@]}"}"; do
-  link_one "$AGENTS_SKILLS/$name" "$CLAUDE_SKILLS/$name" || status=1
-done
-
-prune_stale "$AGENTS_SKILLS" "$REPO" "${skills[@]+"${skills[@]}"}"
 prune_stale "$AGENTS_COMMANDS" "$REPO" "${commands[@]+"${commands[@]}"}"
-prune_stale "$CLAUDE_SKILLS" "$AGENTS_SKILLS" "${skills[@]+"${skills[@]}"}"
 
 if [ "$status" -ne 0 ]; then
   echo "done with errors" >&2
