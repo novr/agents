@@ -4,21 +4,37 @@
 
 ## インストール
 
-### `gh skill`（skills のみ）
+### skills
+
+[`gh skill`](https://cli.github.com/manual/gh_skill) でリリース版をコピーする。
 
 ```bash
-gh skill install novr/agents --all
-# 単体: gh skill install novr/agents slot-worktree
-# user scope: gh skill install novr/agents --all --agent cursor --scope user
+# ~/.agents/skills
+gh skill install novr/agents --all --agent universal --scope user
+# ~/.claude/skills
+gh skill install novr/agents --all --agent claude-code --scope user
 ```
 
-### `./sync.sh`（skills / commands）
+単体なら `--all` の代わりに skill 名を渡す。
+
+更新は、`main` へマージして `gh skill publish --tag vX.Y.Z` でリリースしたあと、上の 2 つを `--force` 付きで再実行する。`gh skill update --all` は新しく追加した skill を導入せず、他リポジトリの skill も更新する。削除・改名した skill は、どちらの方法でも残るので手動で消す。
+
+以前の `sync.sh` が作った symlink が残っていると、`--force` がリンク先の正本を上書きする。先に、リンク元の checkout（worktree ではなく、以前 `sync.sh` を実行した場所）で外す。commands の symlink も外れるので、続けて `./sync.sh` で張り直す。
+
+```bash
+./sync.sh --clean
+./sync.sh
+```
+
+### commands
+
+`~/.agents/commands` へ symlink する。checkout の内容が即時反映されるので、対応する skill の変更はリリースして揃える。
 
 ```bash
 ./sync.sh
 ```
 
-`sync.sh` は skills / commands のみ。`.cursor/rules/` は Cursor がワークスペースから読む。
+`.cursor/rules/` は Cursor がワークスペースから読む。
 
 ## License
 

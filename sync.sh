@@ -10,23 +10,6 @@ resolve() {
   realpath "$1" 2>/dev/null || true
 }
 
-owned_skills() {
-  if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git -C "$REPO" ls-files -z -- 'skills/*/SKILL.md' |
-      while IFS= read -r -d '' f; do
-        [ -f "$REPO/$f" ] || continue
-        basename "$(dirname "$f")"
-      done
-    return
-  fi
-  local s
-  for s in "$REPO"/skills/*/; do
-    [ -d "$s" ] || continue
-    [ -f "${s}SKILL.md" ] || continue
-    basename "$s"
-  done
-}
-
 owned_commands() {
   if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -C "$REPO" ls-files -z -- 'commands/*.md' |
@@ -79,49 +62,63 @@ link_one() {
   echo "link $dest -> $src_abs"
 }
 
-prune_stale() {
-  local dest_dir="$1"
-  local root_prefix="$2"
-  shift 2
-  local path resolved name
+# Follow hops one by one so dangling chains are still recognized.
+links_to_repo() {
+  local path="$1"
+  local hops=0 target
 
-  [ -d "$dest_dir" ] || return 0
+  case "$(resolve "$path")" in
+    "$REPO"/*) return 0 ;;
+  esac
+  while [ -L "$path" ] && [ "$hops" -lt 10 ]; do
+    target="$(readlink "$path")"
+    case "$target" in
+      /*) path="$target" ;;
+      *) path="$(dirname "$path")/$target" ;;
+    esac
+    case "$path" in
+      "$REPO"/*) return 0 ;;
+    esac
+    hops=$((hops + 1))
+  done
+  return 1
+}
+
+pruned=0
+
+# Remove links into this repo except the given names.
+prune_links() {
+  local dest_dir="$1"
+  shift
+  local path
+
   shopt -s nullglob
   for path in "$dest_dir"/*; do
     [ -L "$path" ] || continue
-    resolved="$(resolve "$path")"
-    if [ -z "$resolved" ]; then
-      case "$(readlink "$path" || true)" in
-        "$root_prefix"|"$root_prefix"/*|"$REPO"|"$REPO"/*) ;;
-        *) continue ;;
-      esac
-    else
-      case "$resolved" in
-        "$root_prefix"|"$root_prefix"/*) ;;
-        *) continue ;;
-      esac
-    fi
-    name="$(basename "$path")"
-    if ! is_owned "$name" "$@"; then
-      rm -f "$path"
-      echo "prune $path"
-    fi
+    links_to_repo "$path" || continue
+    is_owned "$(basename "$path")" "$@" && continue
+    rm -f "$path"
+    echo "prune $path"
+    pruned=$((pruned + 1))
   done
 }
 
-if [ $# -ne 0 ]; then
-  echo "usage: $0" >&2
+if [ $# -eq 1 ] && [ "$1" = "--clean" ]; then
+  # CLAUDE_SKILLS may link through AGENTS_SKILLS, so it goes first.
+  prune_links "$CLAUDE_SKILLS"
+  prune_links "$AGENTS_SKILLS"
+  prune_links "$AGENTS_COMMANDS"
+  [ "$pruned" -gt 0 ] || echo "no links to $REPO"
+  echo "done"
+  exit 0
+elif [ $# -ne 0 ]; then
+  echo "usage: $0 [--clean]" >&2
   exit 1
 fi
 
-mkdir -p "$AGENTS_SKILLS" "$AGENTS_COMMANDS" "$CLAUDE_SKILLS"
+mkdir -p "$AGENTS_COMMANDS"
 
-skills=()
 commands=()
-while IFS= read -r name; do
-  [ -n "$name" ] || continue
-  skills+=("$name")
-done < <(owned_skills)
 while IFS= read -r name; do
   [ -n "$name" ] || continue
   commands+=("$name")
@@ -129,20 +126,11 @@ done < <(owned_commands)
 
 status=0
 
-for name in "${skills[@]+"${skills[@]}"}"; do
-  link_one "$REPO/skills/$name" "$AGENTS_SKILLS/$name" || status=1
-done
 for name in "${commands[@]+"${commands[@]}"}"; do
   link_one "$REPO/commands/$name" "$AGENTS_COMMANDS/$name" || status=1
 done
 
-for name in "${skills[@]+"${skills[@]}"}"; do
-  link_one "$AGENTS_SKILLS/$name" "$CLAUDE_SKILLS/$name" || status=1
-done
-
-prune_stale "$AGENTS_SKILLS" "$REPO" "${skills[@]+"${skills[@]}"}"
-prune_stale "$AGENTS_COMMANDS" "$REPO" "${commands[@]+"${commands[@]}"}"
-prune_stale "$CLAUDE_SKILLS" "$AGENTS_SKILLS" "${skills[@]+"${skills[@]}"}"
+prune_links "$AGENTS_COMMANDS" "${commands[@]+"${commands[@]}"}"
 
 if [ "$status" -ne 0 ]; then
   echo "done with errors" >&2
