@@ -19,10 +19,11 @@ gh skill install novr/agents --all --agent claude-code --scope user
 
 更新は、`main` へマージして `gh skill publish --tag vX.Y.Z` でリリースしたあと、上の 2 つを `--force` 付きで再実行する。`gh skill update --all` は新しく追加した skill を導入せず、他リポジトリの skill も更新する。削除・改名した skill は、どちらの方法でも残るので手動で消す。
 
-以前の `sync.sh` が作った symlink が残っていると、`--force` がリンク先の正本を上書きする。先に外す（commands の symlink も一緒に外れるので、必要ならあとで `./sync.sh` を再実行する）。
+以前の `sync.sh` が作った symlink が残っていると、`--force` がリンク先の正本を上書きする。先に、リンク元の checkout（worktree ではなく、以前 `sync.sh` を実行した場所）で外す。commands の symlink も外れるので、続けて `./sync.sh` で張り直す。
 
 ```bash
 ./sync.sh --clean
+./sync.sh
 ```
 
 ### commands

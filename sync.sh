@@ -62,58 +62,53 @@ link_one() {
   echo "link $dest -> $src_abs"
 }
 
-prune_stale() {
-  local dest_dir="$1"
-  shift
-  local path resolved name
+# Follow hops one by one so dangling chains are still recognized.
+links_to_repo() {
+  local path="$1"
+  local hops=0 target
 
-  [ -d "$dest_dir" ] || return 0
-  shopt -s nullglob
-  for path in "$dest_dir"/*; do
-    [ -L "$path" ] || continue
-    resolved="$(resolve "$path")"
-    if [ -z "$resolved" ]; then
-      case "$(readlink "$path" || true)" in
-        "$REPO"/*) ;;
-        *) continue ;;
-      esac
-    else
-      case "$resolved" in
-        "$REPO"/*) ;;
-        *) continue ;;
-      esac
-    fi
-    name="$(basename "$path")"
-    if ! is_owned "$name" "$@"; then
-      rm -f "$path"
-      echo "prune $path"
-    fi
+  case "$(resolve "$path")" in
+    "$REPO"/*) return 0 ;;
+  esac
+  while [ -L "$path" ] && [ "$hops" -lt 10 ]; do
+    target="$(readlink "$path")"
+    case "$target" in
+      /*) path="$target" ;;
+      *) path="$(dirname "$path")/$target" ;;
+    esac
+    case "$path" in
+      "$REPO"/*) return 0 ;;
+    esac
+    hops=$((hops + 1))
   done
+  return 1
 }
 
-clean_links() {
-  local dest_dir="$1"
-  local path resolved target
+pruned=0
 
-  [ -d "$dest_dir" ] || return 0
+# Remove links into this repo except the given names.
+prune_links() {
+  local dest_dir="$1"
+  shift
+  local path
+
   shopt -s nullglob
   for path in "$dest_dir"/*; do
     [ -L "$path" ] || continue
-    resolved="$(resolve "$path")"
-    target="$(readlink "$path" || true)"
-    case "${resolved:-$target}" in
-      "$REPO"/*)
-        rm -f "$path"
-        echo "clean $path"
-        ;;
-    esac
+    links_to_repo "$path" || continue
+    is_owned "$(basename "$path")" "$@" && continue
+    rm -f "$path"
+    echo "prune $path"
+    pruned=$((pruned + 1))
   done
 }
 
 if [ $# -eq 1 ] && [ "$1" = "--clean" ]; then
-  clean_links "$CLAUDE_SKILLS"
-  clean_links "$AGENTS_SKILLS"
-  clean_links "$AGENTS_COMMANDS"
+  # CLAUDE_SKILLS may link through AGENTS_SKILLS, so it goes first.
+  prune_links "$CLAUDE_SKILLS"
+  prune_links "$AGENTS_SKILLS"
+  prune_links "$AGENTS_COMMANDS"
+  [ "$pruned" -gt 0 ] || echo "no links to $REPO"
   echo "done"
   exit 0
 elif [ $# -ne 0 ]; then
@@ -135,7 +130,7 @@ for name in "${commands[@]+"${commands[@]}"}"; do
   link_one "$REPO/commands/$name" "$AGENTS_COMMANDS/$name" || status=1
 done
 
-prune_stale "$AGENTS_COMMANDS" "${commands[@]+"${commands[@]}"}"
+prune_links "$AGENTS_COMMANDS" "${commands[@]+"${commands[@]}"}"
 
 if [ "$status" -ne 0 ]; then
   echo "done with errors" >&2
