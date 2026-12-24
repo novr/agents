@@ -2,7 +2,9 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd -P)"
+AGENTS_SKILLS="${HOME}/.agents/skills"
 AGENTS_COMMANDS="${HOME}/.agents/commands"
+CLAUDE_SKILLS="${HOME}/.claude/skills"
 
 resolve() {
   realpath "$1" 2>/dev/null || true
@@ -89,8 +91,33 @@ prune_stale() {
   done
 }
 
-if [ $# -ne 0 ]; then
-  echo "usage: $0" >&2
+clean_links() {
+  local dest_dir="$1"
+  local path resolved target
+
+  [ -d "$dest_dir" ] || return 0
+  shopt -s nullglob
+  for path in "$dest_dir"/*; do
+    [ -L "$path" ] || continue
+    resolved="$(resolve "$path")"
+    target="$(readlink "$path" || true)"
+    case "${resolved:-$target}" in
+      "$REPO"/*)
+        rm -f "$path"
+        echo "clean $path"
+        ;;
+    esac
+  done
+}
+
+if [ $# -eq 1 ] && [ "$1" = "--clean" ]; then
+  clean_links "$CLAUDE_SKILLS"
+  clean_links "$AGENTS_SKILLS"
+  clean_links "$AGENTS_COMMANDS"
+  echo "done"
+  exit 0
+elif [ $# -ne 0 ]; then
+  echo "usage: $0 [--clean]" >&2
   exit 1
 fi
 
