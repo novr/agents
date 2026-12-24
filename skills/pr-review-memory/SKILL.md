@@ -4,6 +4,7 @@ description: >-
   PR review memory via Exocortex (user-exocortex): tag taxonomy, context_name,
   store templates, next_actions policy, and failure handling. Tool schemas come
   from GetMcpTools — not this skill.
+license: MIT
 ---
 
 # pr-review-memory

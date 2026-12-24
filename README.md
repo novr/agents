@@ -2,6 +2,18 @@
 
 自作の Agent Skills・slash commands・Cursor project rules。正本は [`skills/`](skills/)、[`commands/`](commands/)、[`.cursor/rules/`](.cursor/rules/)。
 
+## インストール
+
+### `gh skill`（skills のみ）
+
+```bash
+gh skill install novr/agents --all
+# 単体: gh skill install novr/agents slot-worktree
+# user scope: gh skill install novr/agents --all --agent cursor --scope user
+```
+
+### `./sync.sh`（skills / commands）
+
 ```bash
 ./sync.sh
 ```

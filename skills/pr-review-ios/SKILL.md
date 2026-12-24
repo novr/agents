@@ -4,6 +4,7 @@ description: >-
   iOS-specific review axes for Project-specific Notes: OS/Xcode compatibility,
   SwiftUI/UIKit mixing, architecture boundaries, and release bundle leakage.
   Use for iOS/Swift PRs when those risks matter. Output format is unchanged.
+license: MIT
 ---
 
 # pr-review-ios

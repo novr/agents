@@ -3,6 +3,7 @@ name: pr-review
 description: >-
   PR review workflow map. Use when reviewing GitHub pull requests or collecting
   merged PR review history. Run /pr_review or /pr_review-history.
+license: MIT
 ---
 
 # pr-review
